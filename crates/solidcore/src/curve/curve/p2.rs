@@ -4005,6 +4005,8 @@ pub struct CcGlobalSolver<'t, O> {
     /// The kernel the local solves run in (upstream reaches it through the curves'
     /// context); `None` until set with [`CcGlobalSolver::with_curves`].
     pub kernel: Option<&'t Kernel>,
+    /// Best feasible distance of a rejected projected-minimum candidate.
+    pub(super) rejected_projected_distance: f64,
 }
 
 impl<'t, O: SolutionObject + 't> CcGlobalSolver<'t, O> {
@@ -4022,6 +4024,7 @@ impl<'t, O: SolutionObject + 't> CcGlobalSolver<'t, O> {
             interval2,
             curves: None,
             kernel: None,
+            rejected_projected_distance: f64::INFINITY,
         }
     }
 
