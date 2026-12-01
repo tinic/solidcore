@@ -1539,57 +1539,6 @@ impl CancelToken {
     }
 }
 
-/// What decides where an edge's largest gap from its face is found: the content of the
-/// edge's curve and of the face's surface ([`crate::geom::content`]), the bits of the
-/// edge's interval ends and of the gap function's tolerance.
-#[doc(hidden)]
-pub type EdgeFaceGapKey = (u128, u128, u64, u64, u64);
-
-/// The gaps [`Kernel::edge_face_gaps`] keeps: by [`EdgeFaceGapKey`], the edge parameter
-/// and the surface parameters of the largest gap's sample. Kept for one set of the
-/// kernel's tolerances and fixes: a kernel whose tolerances or fixes differ from the ones
-/// the gaps were measured under starts again.
-#[doc(hidden)]
-#[derive(Debug, Default)]
-pub struct EdgeFaceGapsKept {
-    under: Option<(Tolerances, UpstreamFixes)>,
-    gaps: std::collections::HashMap<EdgeFaceGapKey, (f64, [f64; 2])>,
-}
-
-impl EdgeFaceGapsKept {
-    /// The most gaps kept: past it the memo starts again.
-    const MOST: usize = 1 << 18;
-
-    /// The sample kept for `key` under `tolerances` and `fixes`.
-    pub(crate) fn get(
-        &self,
-        tolerances: &Tolerances,
-        fixes: &UpstreamFixes,
-        key: &EdgeFaceGapKey,
-    ) -> Option<(f64, [f64; 2])> {
-        match &self.under {
-            Some((t, f)) if t == tolerances && f == fixes => self.gaps.get(key).copied(),
-            _ => None,
-        }
-    }
-
-    /// Keeps `sample` for `key` under `tolerances` and `fixes`.
-    pub(crate) fn keep(
-        &mut self,
-        tolerances: &Tolerances,
-        fixes: &UpstreamFixes,
-        key: EdgeFaceGapKey,
-        sample: (f64, [f64; 2]),
-    ) {
-        let same = matches!(&self.under, Some((t, f)) if t == tolerances && f == fixes);
-        if !same || self.gaps.len() >= Self::MOST {
-            self.gaps.clear();
-            self.under = Some((*tolerances, *fixes));
-        }
-        self.gaps.insert(key, sample);
-    }
-}
-
 /// Per-session kernel state passed to operations (upstream `SmContext`).
 ///
 /// A `Kernel` is `Send` (it can move between threads) and holds no global state, so
@@ -1655,13 +1604,6 @@ pub struct Kernel {
     /// definition is evaluated through `&Kernel`; it is never borrowed across a solve, and
     /// a hit returns what a fresh solve from the same seeds gives.
     pub blend_station_memo: RefCell<crate::blend::fillet_section::definition::StationMemo>,
-    /// Not upstream: where the largest gap between an edge's curve and its face's surface
-    /// was found ([`crate::topology::edgeuse::p1::calc_max_edge_face_gap`]), kept by the
-    /// content of what decides it ([`EdgeFaceGapKept`]). A body made from another, and a
-    /// body read back from its record, bring the same curves and surfaces as new values:
-    /// their gaps are measured once (20 point drops each) and read back after.
-    #[doc(hidden)]
-    pub edge_face_gaps: RefCell<EdgeFaceGapsKept>,
     /// Not upstream: the NURBS data of the B-spline surfaces the station solves read last
     /// ([`crate::blend::fillet_section::station::NurbsMemo`]), so that a support's knots and
     /// net are gathered once, not at every Newton step of every station. A hit is the data the
@@ -1872,7 +1814,6 @@ impl Kernel {
             blend_counts: Cell::new(k.blend_counts.get()),
             // (the memo is the kernel's own: a copy starts empty and solves afresh)
             blend_station_memo: RefCell::default(),
-            edge_face_gaps: RefCell::default(),
             // (a cache of the surfaces' own data: a copy starts empty)
             station_nurbs: RefCell::default(),
             arena_notify_records: (
@@ -1948,7 +1889,6 @@ impl Kernel {
             blend_station_memo: RefCell::new(
                 crate::blend::fillet_section::definition::StationMemo::default(),
             ),
-            edge_face_gaps: RefCell::new(EdgeFaceGapsKept::default()),
             station_nurbs: RefCell::default(),
             arena_notify_records: (
                 std::sync::Weak::new(),

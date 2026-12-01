@@ -1011,59 +1011,45 @@ pub fn calc_max_edge_face_gap(
             TopologyFailure::DegenerateEdgeInterval,
         ));
     }
-    let sample = {
-        let curve = b
-            .edge(e)?
-            .curve
-            .as_ref()
-            .ok_or_else(|| null("CalcMaxEdgeFaceGap: edge without curve"))?;
-        let surface = b
-            .face(f)?
-            .surface
-            .as_ref()
-            .ok_or_else(|| null("CalcMaxEdgeFaceGap: face without surface"))?;
-        // not upstream: where the largest gap is depends on the curve, the interval, the
-        // surface and the tolerance alone, so it is kept by their content and read back
-        // for another value with the same content ([`Kernel::edge_face_gaps`]); a curve or
-        // surface without a content digest is measured every time
-        let key = match (curve.content_id(), surface.content_id()) {
-            (Some(c), Some(s)) => Some((
-                c,
-                s,
-                interval.min().to_bits(),
-                interval.max().to_bits(),
-                xsect_tol.to_bits(),
-            )),
-            _ => None,
+    // (not upstream: the sample is a function of the edge's curve and interval, the surface
+    // and the kernel's tolerances, so one taken of the same content before, by the fit
+    // tolerance or the model check, is taken again from the kernel's memo, #20158)
+    let key = crate::topology::edgeuse::p3::gap_sample_key(k, b, e, f)?;
+    let memo = || {
+        k.caches
+            .fit_gap_memo
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let remembered = key.and_then(|key| memo().sample(key));
+    let (edge_t, face_uv) = if let Some(at) = remembered {
+        at
+    } else {
+        let sample = {
+            let curve = b
+                .edge(e)?
+                .curve
+                .as_ref()
+                .ok_or_else(|| null("CalcMaxEdgeFaceGap: edge without curve"))?;
+            let surface = b
+                .face(f)?
+                .surface
+                .as_ref()
+                .ok_or_else(|| null("CalcMaxEdgeFaceGap: face without surface"))?;
+            let mut gf = GapFunction::crv_srf(xsect_tol, curve, &interval, surface, 20);
+            // get max gap sample - forces lazy evaluation
+            *gf.max_gap_sample(k, false)?
         };
-        let kept = key.as_ref().and_then(|key| {
-            k.edge_face_gaps
-                .try_borrow()
-                .ok()
-                .and_then(|gaps| gaps.get(&k.tolerances, &k.fixes, key))
-        });
-        match kept {
-            Some(sample) => sample,
-            None => {
-                let mut gf = GapFunction::crv_srf(xsect_tol, curve, &interval, surface, 20);
-                // get max gap sample - forces lazy evaluation
-                let found = *gf.max_gap_sample(k, false)?;
-                let other = found.other_param();
-                let sample = (found.this_param().x, [other.x, other.y]);
-                if let Some(key) = key {
-                    if let Ok(mut gaps) = k.edge_face_gaps.try_borrow_mut() {
-                        gaps.keep(&k.tolerances, &k.fixes, key, sample);
-                    }
-                }
-                sample
-            }
+        let at = (sample.this_param().x, sample.other_param());
+        if let Some(key) = key {
+            memo().insert_sample(key, at);
         }
+        at
     };
 
     // set Edge/Face gap - assigns m_pEdgeuse, m_dEdgeT and m_sFaceUV and computes the
     // gap
-    let (edge_t, [face_u, face_v]) = sample;
-    let gap = EdgeFaceGap::with(k, b, Some(eu), edge_t, Some(Point2::new(face_u, face_v)))?;
+    let gap = EdgeFaceGap::with(k, b, Some(eu), edge_t, Some(face_uv))?;
     if cache {
         b.edgeuse_mut(eu)?.max_edge_face_gap = gap;
         // keep Mate gaps current
